@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+ "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.local.ntfs3g.automount</string>
+
+  <key>UserName</key>
+  <string>root</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/zsh</string>
+    <string>/opt/local/sbin/ntfs3g-automount.sh</string>
+  </array>
+
+  <key>RunAtLoad</key>
+  <true/>
+
+  <key>StartOnMount</key>
+  <true/>
+
+  <key>StandardOutPath</key>
+  <string>/var/log/ntfs3g-automount.out</string>
+
+  <key>StandardErrorPath</key>
+  <string>/var/log/ntfs3g-automount.err</string>
+</dict>
+</plist>
