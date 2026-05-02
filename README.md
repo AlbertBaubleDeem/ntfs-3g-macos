@@ -260,6 +260,23 @@ sudo chmod 0755 "$(brew --prefix)/bin/ntfs-3g"
 
 ---
 
+## Known limitation: brief read-only flash in Finder
+
+When a drive is inserted, Finder briefly shows it as read-only before it
+disappears and reappears as writable. This is architectural: `StartOnMount`
+fires only *after* macOS has completed its own read-only NTFS mount, so the
+intercept-unmount-remount sequence always has a visible gap of ~1–2 seconds.
+
+The proper fix is a **Disk Arbitration claim helper** — a small C program
+(~100 lines) using `DiskArbitration.framework` that registers
+`DARegisterDiskAppearedCallback`, fires before DA decides to mount, calls
+`DADiskClaim` to take exclusive ownership, then invokes ntfs-3g. Zero flash;
+drive goes from inserted to writable with no intermediate state. Compiles
+without Xcode: `cc -framework DiskArbitration -framework CoreFoundation -o helper helper.c`.
+This is how proper third-party filesystem drivers work on macOS.
+
+---
+
 ## Troubleshooting
 
 **Drive appears but is read-only in Finder**
