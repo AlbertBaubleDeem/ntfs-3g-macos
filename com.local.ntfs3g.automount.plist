@@ -21,6 +21,12 @@
   <key>StartOnMount</key>
   <true/>
 
+  <!-- Poll every 30s: a dirty/hibernated stick that macOS refuses to mount
+       natively never produces a mount event, so StartOnMount alone misses
+       it. The script exits in ~200ms when there is nothing to do. -->
+  <key>StartInterval</key>
+  <integer>30</integer>
+
   <key>StandardOutPath</key>
   <string>/var/log/ntfs3g-automount.out</string>
 

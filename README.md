@@ -122,13 +122,25 @@ this with a third-party driver while SIP is enabled.
 ### The interception approach
 
 The LaunchDaemon uses `StartOnMount: true`, which tells launchd to run the
-script every time any filesystem is mounted. When macOS mounts an NTFS volume,
-this triggers the script, which:
+script every time any filesystem is mounted, plus `StartInterval: 30` as a
+polling fallback. The polling matters for hibernated volumes: when Windows
+Fast Startup has left the NTFS dirty, macOS's native mount fails silently, so
+no mount event ever fires — `StartOnMount` alone never sees the stick and it
+sits unmounted and invisible in Finder. The 30-second poll picks it up.
 
-1. Waits 2 seconds for macOS to finish its own mount bookkeeping
-2. Scans `mount` output for NTFS volumes not already using macFUSE
-3. For each one: force-unmounts the whole parent disk via Disk Arbitration,
-   then immediately re-mounts with ntfs-3g
+Each run:
+
+1. Takes a single-instance lock (launchd re-fires `StartOnMount` on our own
+   macFUSE mounts; without the lock, overlapping runs fight Disk Arbitration
+   in repeated unmount/remount cycles)
+2. Enumerates NTFS partitions from `diskutil list` — mounted or not — and
+   skips any already mounted via macFUSE
+3. For each one: force-unmounts the whole parent disk if natively mounted,
+   then mounts with ntfs-3g (fast path first, then the `remove_hiberfile`
+   slow path)
+4. If ntfs-3g fails entirely, hands the volume back to macOS with
+   `diskutil mount` so it at least appears read-only instead of staying
+   invisible
 
 ### Why `diskutil unmountDisk force` (not `unmount`)
 
@@ -209,22 +221,18 @@ cat /var/log/ntfs3g-automount.err       # stderr from the daemon
 cat /var/log/ntfs3g-automount.out       # stdout from the daemon
 ```
 
-A successful run looks like:
+Idle runs (nothing to handle) log nothing, so the log only grows when a
+drive is actually processed. A successful run looks like:
 
 ```
-Sat May  2 08:22:23 CEST 2026 === RUN START ===
-Sat May  2 08:22:26 CEST 2026 Console user: albert (uid=502 gid=20)
-Sat May  2 08:22:40 CEST 2026 === RUN START ===
-Sat May  2 08:22:42 CEST 2026 Console user: albert (uid=502 gid=20)
-Sat May  2 08:22:42 CEST 2026 Handling /dev/disk7s1 at /Volumes/AlbertUSB (parent: /dev/disk7, volume: AlbertUSB)
-Forced unmount of all volumes on disk7 was successful
-Sat May  2 08:22:42 CEST 2026 Attempt 1: mounting /dev/disk7s1 at /Volumes/AlbertUSB
-Sat May  2 08:22:47 CEST 2026 SUCCESS: /dev/disk7s1 mounted at /Volumes/AlbertUSB
-Sat May  2 08:22:47 CEST 2026 === RUN END ===
+Sat Jul 18 14:30:34 CEST 2026 Handling /dev/disk6s1 (volume: AlbertUSB)
+Sat Jul 18 14:30:34 CEST 2026 Natively mounted — force-unmounting /dev/disk6
+Forced unmount of all volumes on disk6 was successful
+Sat Jul 18 14:30:35 CEST 2026 SUCCESS (fast path): /dev/disk6s1 at /Volumes/AlbertUSB
 ```
 
-The 5-second gap between attempt and SUCCESS is ntfs-3g doing real work:
-clearing `hiberfil.sys` from the NTFS volume and initialising the macFUSE mount.
+A hibernated volume takes the slow path instead, which spends a few seconds
+clearing `hiberfil.sys` before the macFUSE mount comes up.
 
 ---
 
@@ -281,7 +289,8 @@ This is how proper third-party filesystem drivers work on macOS.
 
 **Drive appears but is read-only in Finder**
 The ntfs-3g mount did not replace macOS's native mount. Check the log — if
-you see no `RUN START` after insertion, the daemon may not be loaded:
+there is no `Handling` line after insertion (and none within 30 seconds from
+the polling fallback), the daemon may not be loaded:
 `sudo launchctl print system/com.local.ntfs3g.automount`
 
 **"Operation not permitted" / exit 14 in the log**
@@ -297,6 +306,17 @@ The sudoers entry is missing or wrong. Verify with:
 The SUID bit was set on the binary. Remove it:
 `sudo chmod 0755 /opt/homebrew/Cellar/ntfs-3g-mac/*/bin/ntfs-3g`
 
+**Drive mounted (SUCCESS in log, eject warning on unplug) but not in the Finder sidebar**
+This is classification, not a mount failure: the `-o local` option makes
+Finder file macFUSE volumes under **"Hard disks"**, not "External disks" —
+and the sidebar's Hard disks category is unticked by default. Tick it in
+Finder → Settings → Sidebar → Locations → "Hard disks", or drag the mounted
+volume into the sidebar's Favorites once for a persistent pin. (Native NTFS
+mounts classify as external, which is why the sidebar entry vanishes the
+moment ntfs-3g takes over.)
+
 **Drive not appearing in Finder after SUCCESS in log**
 The macFUSE mount exists but Finder hasn't picked it up. Run:
-`killall Finder` — Finder will relaunch and discover the volume.
+`killall Finder` — Finder will relaunch and discover the volume. Also check
+the desktop: Finder remembers a per-volume icon position and can park the
+icon somewhere easy to miss.
